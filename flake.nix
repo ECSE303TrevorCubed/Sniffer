@@ -59,6 +59,11 @@
             buildInputs = (old.buildInputs or [ ]) ++ [
             ];
           });
+          adafruit-blinka = prev.adafruit-blinka.overrideAttrs (old: {
+            buildInputs = (old.buildInputs or [ ]) ++ [
+              pkgs.libgpiod_1
+            ];
+          });
         };
         pythonBase = pkgs.callPackage inputs.pyproject.build.packages {
           inherit python;
@@ -159,9 +164,7 @@
             buildPhase = ''
               echo "Running Basedpyright type checks..."
               ln -sfn ${venvDev} ./.venv
-              # Exit non-zero on errors only: warnings are reportUnknown* noise
-              # from untyped third-party libs (bme68x, onnxruntime, ...).
-              basedpyright --level error
+              basedpyright
             '';
 
             installPhase = "mkdir $out";

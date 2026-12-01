@@ -1,7 +1,11 @@
 """Shared dataset loading for the BME688 master CSVs."""
 
-import glob
-import os
+# pandas stubs leave parts of the DataFrame API partially unknown.
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
+
+from __future__ import annotations
+
+from pathlib import Path
 
 import pandas as pd
 
@@ -14,19 +18,28 @@ COLS = [
 ]
 
 
-def load_dataset(data_dir):
-    csv_files = glob.glob(os.path.join(data_dir, "dataset_*_master.csv"))
+def load_dataset(data_dir: str) -> pd.DataFrame:
+    """Load and concatenate every dataset_*_master.csv under data_dir.
+
+    Returns:
+        The concatenated, cleaned dataset.
+
+    Raises:
+        FileNotFoundError: If no dataset CSVs exist in data_dir.
+
+    """
+    csv_files = sorted(Path(data_dir).glob("dataset_*_master.csv"))
     if not csv_files:
         raise FileNotFoundError(f"No dataset_*_master.csv files found in {data_dir}")
 
-    frames = []
-    for f in sorted(csv_files):
-        temp_df = pd.read_csv(f, header=None)
+    frames: list[pd.DataFrame] = []
+    for csv_file in csv_files:
+        temp_df = pd.read_csv(csv_file, header=None)
         if str(temp_df.iloc[0, 0]) == "Label":
             temp_df = temp_df.iloc[1:].reset_index(drop=True)
         temp_df.columns = COLS
-        for c in COLS[2:]:
-            temp_df[c] = pd.to_numeric(temp_df[c], errors="coerce")
+        for col in COLS[2:]:
+            temp_df[col] = pd.to_numeric(temp_df[col], errors="coerce")
         frames.append(temp_df.dropna())
 
     return pd.concat(frames, ignore_index=True)

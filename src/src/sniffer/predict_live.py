@@ -1,107 +1,130 @@
 """Run live odor predictions from the BME688 using an ONNX model."""
 
-import json
-import os
-import time
-from typing import cast
+# bme68x and the .bmeconfig JSON are untyped; onnxruntime is partially typed.
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false, reportAny=false, reportUnusedCallResult=false, reportImplicitStringConcatenation=false
 
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple, cast
+
+import bme68xConstants
 import numpy as np
 import onnxruntime as rt
+from bme68x import BME68X
+
+from .sensor import iter_sweeps, load_heater_profile
+
+if TYPE_CHECKING:
+    import argparse
+    from io import TextIOBase
 
 
-def main(args):
-    import bme68xConstants as cst
-    from bme68x import BME68X
+class _PredictCtx(NamedTuple):
+    """Static context for scoring and logging one sweep."""
 
-    sidecar_path = os.path.splitext(args.model)[0] + ".json"
-    with open(sidecar_path, "r") as f:
-        meta = json.load(f)
-    feature_cols = meta["features"]
-    classes = meta["classes"]
+    sess: rt.InferenceSession
+    classes: list[str]
+    label: str
+    max_sweeps: int
+    model_name: str
 
-    sess = rt.InferenceSession(args.model)
+
+def predict_sweep(
+    sess: rt.InferenceSession, gas_values: list[float], classes: list[str]
+) -> tuple[str, float, str]:
+    """Run one sweep through the model.
+
+    Returns:
+        The predicted label, its confidence in %, and a per-class breakdown.
+
+    """
     input_name = sess.get_inputs()[0].name
-    print(f"Loaded ONNX model from: {args.model} | Classes: {classes}")
-
-    with open(args.config, "r") as f:
-        cfg = json.load(f)
-
-    profile = cfg["configBody"]["heaterProfiles"][0]
-    vectors = profile["temperatureTimeVectors"]
-
-    heater_temps = [int(step[0]) for step in vectors]
-    heater_durs = [int(step[1]) for step in vectors]
-
-    print(f"Loaded profile '{profile.get('id', 'default')}' with {len(heater_temps)} steps:")
-    print(f"Temps (C): {heater_temps}")
-    print(f"Durations (x140ms): {heater_durs}")
-
-    sensor = BME68X(cst.BME68X_I2C_ADDR_HIGH, 0)
-    sensor.set_heatr_conf(
-        cst.BME68X_ENABLE,
-        heater_temps,
-        heater_durs,
-        cst.BME68X_PARALLEL_MODE
+    x_live = np.array([gas_values], dtype=np.float32)
+    outputs = sess.run(None, {input_name: x_live})
+    labels = cast("np.ndarray", outputs[0])
+    probs = cast("np.ndarray", outputs[1])
+    pred = str(labels[0])
+    probs_row = probs[0]
+    conf = float(max(probs_row)) * 100.0
+    prob_str = " | ".join(
+        f"{c}: {p * 100:.1f}%" for c, p in zip(classes, probs_row, strict=True)
     )
+    return pred, conf, prob_str
 
-    num_steps = len(heater_temps)
-    if num_steps != len(feature_cols):
+
+def _log_prediction_row(
+    ctx: _PredictCtx, f: TextIOBase, sweep_count: int, gas_values: list[float]
+) -> None:
+    """Score one sweep, print the result, and append a log row."""
+    pred, conf, prob_str = predict_sweep(ctx.sess, gas_values, ctx.classes)
+    print(
+        f"Sweep #{sweep_count}/{ctx.max_sweeps}"
+        f" | Pred: {pred.upper()} ({conf:.1f}%) [{prob_str}]"
+    )
+    f.write(
+        f"{time.strftime('%Y-%m-%d %H:%M:%S')},{ctx.model_name},"
+        f"{ctx.label},{sweep_count},{pred},{conf:.1f}\n"
+    )
+    f.flush()
+
+
+def main(args: argparse.Namespace) -> None:
+    """Log live predictions for incoming sweeps until the sweep limit/Ctrl+C.
+
+    Raises:
+        ValueError: If the heater profile and model feature counts differ.
+
+    """
+    model_path = Path(args.model)
+    with model_path.with_suffix(".json").open(encoding="utf-8") as f:
+        meta = json.load(f)
+
+    sess = rt.InferenceSession(model_path)
+    print(f"Loaded ONNX model from: {model_path} | Classes: {meta['classes']}")
+
+    profile = load_heater_profile(args.config)
+    num_steps = len(profile.temps)
+    if num_steps != len(meta["features"]):
         raise ValueError(
-            f"Heater profile has {num_steps} steps but model expects {len(feature_cols)} features"
+            f"Heater profile has {num_steps} steps"
+            f" but model expects {len(meta['features'])} features"
         )
 
-    header = "Timestamp,Model,Actual_Label,Sweep,Prediction,Confidence(%)\n"
+    sensor = BME68X(bme68xConstants.BME68X_I2C_ADDR_HIGH, 0)
+    sensor.set_heatr_conf(
+        bme68xConstants.BME68X_ENABLE,
+        profile.temps,
+        profile.durs,
+        bme68xConstants.BME68X_PARALLEL_MODE,
+    )
 
-    file_exists = os.path.exists(args.log)
-    print(f"\nLogging up to {args.sweeps} live sweeps for '{args.label}' to {args.log} (Ctrl+C to stop early)...\n")
+    log_path = Path(args.log)
+    print(
+        f"\nLogging up to {args.sweeps} live sweeps for '{args.label}'"
+        f" to {log_path} (Ctrl+C to stop early)...\n"
+    )
 
-    current_sweep = {}
+    ctx = _PredictCtx(sess, meta["classes"], args.label, args.sweeps, model_path.name)
     sweep_count = 0
-    model_name = os.path.basename(args.model)
-
-    with open(args.log, "a") as f:
-        if not file_exists or os.path.getsize(args.log) == 0:
-            f.write(header)
-
+    with log_path.open("a", encoding="utf-8") as f:
+        # open("a") creates the file if missing; an empty file needs the header.
+        if log_path.stat().st_size == 0:
+            f.write("Timestamp,Model,Actual_Label,Sweep,Prediction,Confidence(%)\n")
         try:
-            while sweep_count < args.sweeps:
-                data_list = sensor.get_data()
-
-                if data_list:
-                    if isinstance(data_list, dict):
-                        data_list = [data_list]
-
-                    for sample in data_list:
-                        gas_res = sample.get("raw_gas", 0.0)
-                        step_idx = sample.get("gas_index", -1)
-
-                        if gas_res > 0 and 0 <= step_idx < num_steps:
-                            current_sweep[step_idx] = gas_res
-
-                            if len(current_sweep) == num_steps:
-                                X_live = np.array(
-                                    [[current_sweep[i] for i in range(num_steps)]],
-                                    dtype=np.float32,
-                                )
-                                outputs = sess.run(None, {input_name: X_live})
-                                labels = cast(np.ndarray, outputs[0])
-                                probs = cast(np.ndarray, outputs[1])
-                                pred = str(labels[0])
-                                probs_row = probs[0]
-                                conf = float(max(probs_row)) * 100.0
-                                prob_str = " | ".join(f"{c}: {p * 100:.1f}%" for c, p in zip(classes, probs_row))
-
-                                sweep_count += 1
-                                print(f"Sweep #{sweep_count}/{args.sweeps} | Pred: {pred.upper()} ({conf:.1f}%) [{prob_str}]")
-                                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{model_name},{args.label},{sweep_count},{pred},{conf:.1f}\n")
-                                f.flush()
-                                current_sweep.clear()
-
-                                if sweep_count >= args.sweeps:
-                                    print(f"\nReached {args.sweeps}-sweep limit (prevents C-driver memory leak). Finished cleanly!")
-                                    break
-
-                time.sleep(0.1)
-
+            for sweep_count, gas_values, _ in iter_sweeps(
+                sensor, num_steps, args.sweeps
+            ):
+                _log_prediction_row(ctx, f, sweep_count, gas_values)
         except KeyboardInterrupt:
-            print(f"\nStopped early by user: {sweep_count} predictions logged to {args.log}.")
+            print(
+                f"\nStopped early by user:"
+                f" {sweep_count} predictions logged to {log_path}."
+            )
+        else:
+            print(
+                f"\nReached {args.sweeps}-sweep limit"
+                " (prevents C-driver memory leak). Finished cleanly!"
+            )

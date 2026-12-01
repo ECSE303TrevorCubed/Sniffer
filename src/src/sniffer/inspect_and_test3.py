@@ -1,8 +1,13 @@
 """Inspect the exported ONNX models and replay the dataset offline (no sensor)."""
 
+# onnx/onnxruntime and the sidecar JSON are partially or fully untyped.
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false, reportAny=false, reportUnusedCallResult=false
+
+from __future__ import annotations
+
 import json
-import os
-from typing import cast
+from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import numpy as np
 import onnx
@@ -11,16 +16,35 @@ from onnx import numpy_helper
 
 from .data import load_dataset
 
+if TYPE_CHECKING:
+    import argparse
 
-def inspect_model(model_path, json_export_path=None):
-    sidecar_path = os.path.splitext(model_path)[0] + ".json"
-    with open(sidecar_path, "r") as f:
-        meta = json.load(f)
+    import pandas as pd
+
+
+class ModelMeta(TypedDict):
+    """Sidecar JSON written next to each ONNX model at train time."""
+
+    features: list[str]
+    classes: list[str]
+
+
+def inspect_model(
+    model_path: Path, json_export_path: Path | None = None
+) -> tuple[rt.InferenceSession, ModelMeta]:
+    """Print model metadata and tensors; optionally dump weights to JSON.
+
+    Returns:
+        The ONNX runtime session and the sidecar metadata.
+
+    """
+    with model_path.with_suffix(".json").open(encoding="utf-8") as f:
+        meta: ModelMeta = json.load(f)
 
     sess = rt.InferenceSession(model_path)
     model = onnx.load(model_path)
 
-    print(f"=== {os.path.basename(model_path)} ===")
+    print(f"=== {model_path.name} ===")
     print("Features:", meta["features"])
     print("Classes:", meta["classes"])
     for inp in sess.get_inputs():
@@ -43,10 +67,10 @@ def inspect_model(model_path, json_export_path=None):
         })
 
     if json_export_path:
-        with open(json_export_path, "w") as f:
+        with json_export_path.open("w", encoding="utf-8") as f:
             json.dump(
                 {
-                    "model": os.path.basename(model_path),
+                    "model": model_path.name,
                     "features": meta["features"],
                     "classes": meta["classes"],
                     "tensors": tensors,
@@ -59,28 +83,34 @@ def inspect_model(model_path, json_export_path=None):
     return sess, meta
 
 
-def replay_accuracy(sess, X):
+def replay_accuracy(sess: rt.InferenceSession, x: pd.DataFrame) -> np.ndarray:
+    """Replay every dataset row through the model.
+
+    Returns:
+        The predicted label for every row.
+
+    """
     input_name = sess.get_inputs()[0].name
-    outputs = sess.run(None, {input_name: X.to_numpy(dtype=np.float32)})
-    return cast(np.ndarray, outputs[0]).ravel()
+    outputs = sess.run(None, {input_name: x.to_numpy(dtype=np.float32)})
+    return cast("np.ndarray", outputs[0]).ravel()
 
 
-def main(args):
-    nn_model_path = os.path.join(args.out_dir, "odor_model_nn.onnx")
-    rf_model_path = os.path.join(args.out_dir, "odor_model.onnx")
-    json_export_path = os.path.join(args.out_dir, "nn_weights_export.json")
-
-    nn_sess, nn_meta = inspect_model(nn_model_path, json_export_path)
+def main(args: argparse.Namespace) -> None:
+    """Inspect both ONNX models and replay the dataset against them."""
+    out_dir = Path(args.out_dir)
+    nn_sess, nn_meta = inspect_model(
+        out_dir / "odor_model_nn.onnx", out_dir / "nn_weights_export.json"
+    )
     print()
-    rf_sess, _ = inspect_model(rf_model_path)
+    rf_sess, _ = inspect_model(out_dir / "odor_model.onnx")
 
     # Offline replay test on saved master CSVs (no sensor required)
     df = load_dataset(args.data_dir)
-    X_all = df[nn_meta["features"]]
+    x_all = cast("pd.DataFrame", df[nn_meta["features"]])
     y_true = df["Label"].to_numpy()
 
-    nn_preds = replay_accuracy(nn_sess, X_all)
-    rf_preds = replay_accuracy(rf_sess, X_all)
+    nn_preds = replay_accuracy(nn_sess, x_all)
+    rf_preds = replay_accuracy(rf_sess, x_all)
 
     print(f"\n=== OFFLINE REPLAY TEST ({len(df)} total rows) ===")
     print(f"Neural Network Accuracy: {(nn_preds == y_true).mean() * 100:.2f}%")

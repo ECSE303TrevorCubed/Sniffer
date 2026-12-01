@@ -1,88 +1,94 @@
 """Collect labeled BME688 sweeps into a dataset CSV (runs on the sensor host)."""
 
-import json
-import os
+# bme68x and the .bmeconfig JSON are untyped.
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false, reportAny=false, reportUnusedCallResult=false, reportImplicitStringConcatenation=false
+
+from __future__ import annotations
+
 import time
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
+
+import bme68xConstants
+from bme68x import BME68X
+
+from .sensor import iter_sweeps, load_heater_profile
+
+if TYPE_CHECKING:
+    import argparse
+    from io import TextIOBase
+
+    from .sensor import EnvReading
 
 
-def main(args):
-    import bme68xConstants as cst
-    from bme68x import BME68X
+class _CollectCtx(NamedTuple):
+    """Static context for formatting one collected sweep row."""
 
-    with open(args.config, "r") as f:
-        cfg = json.load(f)
+    temps: list[int]
+    label: str
+    max_sweeps: int
 
-    profile = cfg["configBody"]["heaterProfiles"][0]
-    vectors = profile["temperatureTimeVectors"]
 
-    heater_temps = [int(step[0]) for step in vectors]
-    heater_durs = [int(step[1]) for step in vectors]
-
-    print(f"Loaded profile '{profile.get('id', 'default')}' with {len(heater_temps)} steps:")
-    print(f"Temps (C): {heater_temps}")
-    print(f"Durations (x140ms): {heater_durs}")
-
-    sensor = BME68X(cst.BME68X_I2C_ADDR_HIGH, 0)
-    sensor.set_heatr_conf(
-        cst.BME68X_ENABLE,
-        heater_temps,
-        heater_durs,
-        cst.BME68X_PARALLEL_MODE
+def _write_sweep_row(
+    ctx: _CollectCtx,
+    f: TextIOBase,
+    sweep_count: int,
+    gas_values: list[float],
+    env: EnvReading,
+) -> None:
+    """Write one sweep row to the CSV and print a progress line."""
+    ts = int(time.time() * 1000)
+    gas_str = ",".join(f"{v:.3f}" for v in gas_values)
+    f.write(
+        f"{ctx.label},{ts},{env.temp:.2f},{env.humidity:.2f},"
+        f"{env.pressure:.2f},{gas_str}\n"
+    )
+    f.flush()
+    print(
+        f"Sweep #{sweep_count}/{ctx.max_sweeps} [{ctx.label}]"
+        f" | Step0({ctx.temps[0]}C): {gas_values[0]:.2f}k"
+        f" -> Step1({ctx.temps[1]}C): {gas_values[1]:.2f}k"
+        f" -> Step9({ctx.temps[-1]}C): {gas_values[-1]:.2f}k"
     )
 
-    log_filename = os.path.join(args.data_dir, f"dataset_{args.label}_master.csv")
 
-    num_steps = len(heater_temps)
+def main(args: argparse.Namespace) -> None:
+    """Append labeled sweeps from the sensor to the master dataset CSV."""
+    profile = load_heater_profile(args.config)
 
-    step_cols = ",".join([f"Gas_Step_{i}_{heater_temps[i]}C(kOhm)" for i in range(num_steps)])
+    sensor = BME68X(bme68xConstants.BME68X_I2C_ADDR_HIGH, 0)
+    sensor.set_heatr_conf(
+        bme68xConstants.BME68X_ENABLE,
+        profile.temps,
+        profile.durs,
+        bme68xConstants.BME68X_PARALLEL_MODE,
+    )
+
+    num_steps = len(profile.temps)
+    log_path = Path(args.data_dir) / f"dataset_{args.label}_master.csv"
+
+    step_cols = ",".join(
+        f"Gas_Step_{i}_{profile.temps[i]}C(kOhm)" for i in range(num_steps)
+    )
     header = f"Label,Timestamp(ms),Raw_Temp,Raw_Hum,Raw_Press,{step_cols}\n"
 
-    file_exists = os.path.exists(log_filename)
-    print(f"\nAppending {args.sweeps} sweeps of '{args.label}' to {log_filename}...\n")
+    print(f"\nAppending {args.sweeps} sweeps of '{args.label}' to {log_path}...\n")
 
-    current_sweep = {}
-    last_env = (0.0, 0.0, 0.0)
+    ctx = _CollectCtx(profile.temps, args.label, args.sweeps)
+    print("here1")
     sweep_count = 0
-
-    with open(log_filename, "a") as f:
-        if not file_exists:
+    with log_path.open("a", encoding="utf-8") as f:
+        # open("a") creates the file if missing; an empty file needs the header.
+        print("here2")
+        if log_path.stat().st_size == 0:
             f.write(header)
-
         try:
-            while sweep_count < args.sweeps:
-                data_list = sensor.get_data()
-
-                if data_list:
-                    if isinstance(data_list, dict):
-                        data_list = [data_list]
-
-                    for sample in data_list:
-                        gas_res = sample.get("raw_gas", 0.0)
-                        step_idx = sample.get("gas_index", -1)
-
-                        if gas_res > 0 and 0 <= step_idx < num_steps:
-                            current_sweep[step_idx] = gas_res
-                            last_env = (
-                                sample.get("raw_temperature", 0.0),
-                                sample.get("raw_humidity", 0.0),
-                                sample.get("raw_pressure", 0.0)
-                            )
-
-                            if len(current_sweep) == num_steps:
-                                ts = int(time.time() * 1000)
-                                temp, hum, press = last_env
-                                gas_values = ",".join([f"{current_sweep[i]:.3f}" for i in range(num_steps)])
-
-                                f.write(f"{args.label},{ts},{temp:.2f},{hum:.2f},{press:.2f},{gas_values}\n")
-                                f.flush()
-
-                                sweep_count += 1
-                                print(f"Sweep #{sweep_count}/{args.sweeps} [{args.label}] | Step0(320C): {current_sweep[0]:.2f}k -> Step1(100C): {current_sweep[1]:.2f}k -> Step9(320C): {current_sweep[num_steps-1]:.2f}k")
-                                current_sweep.clear()
-
-                time.sleep(0.1)
-
-            print(f"\nBatch complete: {sweep_count} sweeps appended to {log_filename}.")
-
+            print("here3")
+            for sweep_count, gas_values, env in iter_sweeps(
+                sensor, num_steps, args.sweeps
+            ):
+                _write_sweep_row(ctx, f, sweep_count, gas_values, env)
         except KeyboardInterrupt:
-            print(f"\nStopped early: {sweep_count} sweeps saved to {log_filename}.")
+            print(f"\nStopped early: {sweep_count} sweeps saved to {log_path}.")
+        else:
+            print(f"\nBatch complete: {sweep_count} sweeps appended to {log_path}.")
