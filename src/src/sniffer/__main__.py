@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import argparse
 
-DATA_DIR = "/opt/projects/bme688/DATA"
-OUT_DIR = "/opt/projects/bme688"
+DATA_DIR = "./data"
+OUT_DIR = "./models"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,12 +30,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _ = p.add_argument("label", help="Odor label for the collected sweeps (e.g. tea).")
     _ = p.add_argument(
-        "--sweeps", type=int, default=20, help="Sweeps to record (default: 20)."
+        "--sweeps", type=int, default=100, help="Sweeps to record (default: 100)."
     )
     _ = p.add_argument(
         "--config",
-        default=f"{DATA_DIR}/default.bmeconfig",
-        help="Path to the .bmeconfig heater profile.",
+        default=f"{DATA_DIR}/heater_profile.json",
+        help="Path to the heater profile JSON.",
     )
     _ = p.add_argument(
         "--data-dir", default=DATA_DIR, help="Directory holding dataset CSVs."
@@ -69,8 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _ = p.add_argument(
         "--config",
-        default=f"{DATA_DIR}/default.bmeconfig",
-        help="Path to the .bmeconfig heater profile.",
+        default=f"{DATA_DIR}/heater_profile.json",
+        help="Path to the heater profile JSON.",
     )
     _ = p.add_argument(
         "--log",
@@ -96,25 +96,25 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
 
     # Subcommand modules are imported lazily: collect/predict need the Pi-only
-    # bme68x driver, and train/inspect pull in heavy ML deps.
+    # bme68x-rs driver, and train/inspect pull in heavy ML deps.
     if args.command == "collect":
-        from . import collect_ml6  # ruff: ignore[import-outside-top-level]
+        from . import collect  # ruff: ignore[import-outside-top-level]
 
-        collect_ml6.main(args)
+        collect.main(args)
     elif args.command == "train":
         if args.model == "rf":
-            from . import classify3_odors as mod  # ruff: ignore[import-outside-top-level]
+            from . import train_rf as mod  # ruff: ignore[import-outside-top-level]
         else:
-            from . import classify_odors3_nn as mod  # ruff: ignore[import-outside-top-level]
+            from . import train_nn as mod  # ruff: ignore[import-outside-top-level]
         mod.main(args)
     elif args.command == "predict":
-        from . import predict_live  # ruff: ignore[import-outside-top-level]
+        from . import predict  # ruff: ignore[import-outside-top-level]
 
-        predict_live.main(args)
+        predict.main(args)
     elif args.command == "inspect":
-        from . import inspect_and_test3  # ruff: ignore[import-outside-top-level]
+        from . import inspect_models  # ruff: ignore[import-outside-top-level]
 
-        inspect_and_test3.main(args)
+        inspect_models.main(args)
 
 
 if __name__ == "__main__":

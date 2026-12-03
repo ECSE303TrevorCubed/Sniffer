@@ -6,7 +6,7 @@ build-backend = "uv_build"
 dev = [
   "adafruit-blinka>=10.4.0",
   "adafruit-circuitpython-bme680>=3.7.16",
-  "bme68x>=1.0.4",
+  "bme68x-rs",
   "matplotlib>=3.11.2",
   "onnxruntime>=1.32.0",
   "pandas>=3.1.1",
@@ -22,7 +22,7 @@ requires-python = ">=3.14"
 dependencies = [
   "adafruit-blinka>=10.4.0",
   "adafruit-circuitpython-bme680>=3.7.16",
-  "bme68x>=1.0.4",
+  "bme68x-rs",
   "matplotlib>=3.11.2",
   "onnxruntime>=1.32.0",
   "pandas>=3.1.1",
@@ -50,3 +50,6 @@ exclude = [
 ]
 venvPath = "."
 venv = ".venv"
+
+[tool.uv.sources]
+bme68x-rs = { url = "https://github.com/ECSE303TrevorCubed/bme68x-rs/releases/download/v0.1.0/bme68x_rs-0.1.0-cp310-abi3-manylinux_2_28_aarch64.whl" }

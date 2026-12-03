@@ -7,6 +7,7 @@
     pybuild.url = "github:pyproject-nix/build-system-pkgs";
     pyproject.url = "github:pyproject-nix/pyproject.nix";
     appimage.url = "github:ralismark/nix-appimage";
+    bme68x-rs.url = "github:ECSE303TrevorCubed/bme68x-rs";
   };
 
   outputs =
@@ -49,20 +50,18 @@
           sourcePreference = "wheel";
         };
         pyprojectOverrides = final: prev: {
-          bme68x = prev.bme68x.overrideAttrs (old: {
-            postPatch = (old.postPatch or "") + ''
-              sed -i "/^\s*sources =/s/, '[^']*\.h'//g" setup.py
-            '';
-            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
-              final.setuptools
-            ];
-            buildInputs = (old.buildInputs or [ ]) ++ [
-            ];
-          });
           adafruit-blinka = prev.adafruit-blinka.overrideAttrs (old: {
             buildInputs = (old.buildInputs or [ ]) ++ [
               pkgs.libgpiod_1
             ];
+          });
+          bme68x-rs = (inputs.bme68x-rs.lib.mkPackage python).overrideAttrs (old: {
+            passthru = (old.passthru or { }) // {
+              dependencies = { };
+              optional-dependencies = { };
+              dependency-groups = { };
+            };
+            propagatedBuildInputs = [ python ];
           });
         };
         pythonBase = pkgs.callPackage inputs.pyproject.build.packages {
@@ -90,7 +89,6 @@
               nil
               nixd
               uv
-              swig
             ]
             ++ [
               wiringpi

@@ -1,6 +1,7 @@
 """Run live odor predictions from the BME688 using an ONNX model."""
 
-# bme68x and the .bmeconfig JSON are untyped; onnxruntime is partially typed.
+# The heater profile JSON and argparse Namespace are untyped; onnxruntime is
+# partially typed, while bme68x_rs ships complete type stubs.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false, reportAny=false, reportUnusedCallResult=false, reportImplicitStringConcatenation=false
 
 from __future__ import annotations
@@ -10,10 +11,9 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, cast
 
-import bme68xConstants
+import bme68x_rs
 import numpy as np
 import onnxruntime as rt
-from bme68x import BME68X
 
 from .sensor import iter_sweeps, load_heater_profile
 
@@ -93,15 +93,17 @@ def main(args: argparse.Namespace) -> None:
             f" but model expects {len(meta['features'])} features"
         )
 
-    sensor = BME68X(bme68xConstants.BME68X_I2C_ADDR_HIGH, 0)
+    sensor = bme68x_rs.BME68X()
     sensor.set_heatr_conf(
-        bme68xConstants.BME68X_ENABLE,
+        bme68x_rs.BME68X_ENABLE,
         profile.temps,
-        profile.durs,
-        bme68xConstants.BME68X_PARALLEL_MODE,
+        profile.multipliers,
+        bme68x_rs.BME68X_PARALLEL_MODE,
+        profile.shared_duration_ms,
     )
 
     log_path = Path(args.log)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     print(
         f"\nLogging up to {args.sweeps} live sweeps for '{args.label}'"
         f" to {log_path} (Ctrl+C to stop early)...\n"
@@ -126,5 +128,5 @@ def main(args: argparse.Namespace) -> None:
         else:
             print(
                 f"\nReached {args.sweeps}-sweep limit"
-                " (prevents C-driver memory leak). Finished cleanly!"
+                " (bme68x-rs has no C-driver leak). Finished cleanly!"
             )

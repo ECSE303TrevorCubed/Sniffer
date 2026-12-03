@@ -14,7 +14,7 @@ import onnx
 import onnxruntime as rt
 from onnx import numpy_helper
 
-from .data import load_dataset
+from .dataset import load_dataset
 
 if TYPE_CHECKING:
     import argparse
@@ -98,6 +98,7 @@ def replay_accuracy(sess: rt.InferenceSession, x: pd.DataFrame) -> np.ndarray:
 def main(args: argparse.Namespace) -> None:
     """Inspect both ONNX models and replay the dataset against them."""
     out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     nn_sess, nn_meta = inspect_model(
         out_dir / "odor_model_nn.onnx", out_dir / "nn_weights_export.json"
     )

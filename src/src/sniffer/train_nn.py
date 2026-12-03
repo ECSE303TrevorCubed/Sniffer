@@ -8,8 +8,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-import matplotlib
 import pandas as pd
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 from sklearn.metrics import (
     ConfusionMatrixDisplay,
     accuracy_score,
@@ -20,17 +21,25 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .classify3_odors import save_onnx
-from .data import load_dataset
+from .dataset import load_dataset
+from .train_rf import save_onnx
 
 if TYPE_CHECKING:
     import argparse
 
     import numpy as np
 
-matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt
+def _new_figure(figsize: tuple[float, float]) -> Figure:
+    """Create a canvas-backed figure without touching pyplot's global state.
+
+    Returns:
+        A figure with an Agg canvas attached, ready to save to disk.
+
+    """
+    fig = Figure(figsize=figsize)
+    FigureCanvasAgg(fig)
+    return fig
 
 
 def export_weight_csvs(
@@ -41,6 +50,7 @@ def export_weight_csvs(
 ) -> None:
     """Export scaler parameters and per-layer weight matrices as CSVs."""
     out_dir = Path(data_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     pd.DataFrame({
         "Feature": features,
         "Mean_u": scaler.mean_,
@@ -65,24 +75,25 @@ def export_weight_csvs(
 
 
 def _plot_confusion_matrix(y_test: pd.Series, y_pred: np.ndarray, path: Path) -> None:
-    ConfusionMatrixDisplay.from_predictions(y_test, y_pred, cmap="Purples")
-    plt.title("Neural Network (MLP) Confusion Matrix")
-    plt.tight_layout()
-    plt.savefig(path, dpi=150)
-    plt.close()
+    fig = _new_figure((6.4, 4.8))
+    ax = fig.subplots()
+    ConfusionMatrixDisplay.from_predictions(y_test, y_pred, cmap="Purples", ax=ax)
+    ax.set_title("Neural Network (MLP) Confusion Matrix")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
     print(f"Saved NN confusion matrix to: {path}")
 
 
 def _plot_loss_curve(mlp: MLPClassifier, path: Path) -> None:
-    plt.figure(figsize=(8, 4))
-    plt.plot(mlp.loss_curve_, linewidth=2, color="purple")
-    plt.title("Neural Network Training Loss Curve")
-    plt.xlabel("Epoch (Iteration)")
-    plt.ylabel("Loss")
-    plt.grid(True, linestyle="--", alpha=0.6)
-    plt.tight_layout()
-    plt.savefig(path, dpi=150)
-    plt.close()
+    fig = _new_figure((8, 4))
+    ax = fig.subplots()
+    ax.plot(mlp.loss_curve_, linewidth=2, color="purple")
+    ax.set_title("Neural Network Training Loss Curve")
+    ax.set_xlabel("Epoch (Iteration)")
+    ax.set_ylabel("Loss")
+    ax.grid(True, linestyle="--", alpha=0.6)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
     print(f"Saved NN loss curve to: {path}")
 
 
@@ -118,6 +129,7 @@ def main(args: argparse.Namespace) -> None:
     print(classification_report(y_test, y_pred))
 
     out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     model_path = out_dir / "odor_model_nn.onnx"
     # train_test_split stubs return a union; the split frames are DataFrames.
     sidecar_path = save_onnx(

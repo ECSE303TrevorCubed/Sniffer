@@ -9,8 +9,9 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-import matplotlib
 import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 from skl2onnx import to_onnx
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import (
@@ -20,7 +21,7 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 
-from .data import load_dataset
+from .dataset import load_dataset
 
 if TYPE_CHECKING:
     import argparse
@@ -29,9 +30,17 @@ if TYPE_CHECKING:
     from onnx import ModelProto
     from sklearn.pipeline import Pipeline
 
-matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt
+def _new_figure(figsize: tuple[float, float]) -> Figure:
+    """Create a canvas-backed figure without touching pyplot's global state.
+
+    Returns:
+        A figure with an Agg canvas attached, ready to save to disk.
+
+    """
+    fig = Figure(figsize=figsize)
+    FigureCanvasAgg(fig)
+    return fig
 
 
 def save_onnx(
@@ -73,10 +82,11 @@ def save_onnx(
 
 
 def _plot_fingerprints(df: pd.DataFrame, feature_cols: list[str], path: Path) -> None:
-    plt.figure(figsize=(10, 5))
+    fig = _new_figure((10, 5))
+    ax = fig.subplots()
     for label_name, group in df.groupby("Label"):
         mean_curve = group[feature_cols].mean()
-        plt.plot(
+        ax.plot(
             range(len(feature_cols)),
             mean_curve.to_numpy(dtype=float),
             marker="o",
@@ -84,28 +94,28 @@ def _plot_fingerprints(df: pd.DataFrame, feature_cols: list[str], path: Path) ->
             label=label_name,
         )
 
-    plt.title("BME688 10-Step Heater Resistance Fingerprint by Odor Class")
-    plt.xlabel("Heater Step Index (0 to 9)")
-    plt.ylabel("Gas Resistance (kOhm)")
-    plt.xticks(
+    ax.set_title("BME688 10-Step Heater Resistance Fingerprint by Odor Class")
+    ax.set_xlabel("Heater Step Index (0 to 9)")
+    ax.set_ylabel("Gas Resistance (kOhm)")
+    ax.set_xticks(
         range(len(feature_cols)),
         [c.replace("Gas_", "").replace("(kOhm)", "") for c in feature_cols],
         rotation=30,
     )
-    plt.grid(True, linestyle="--", alpha=0.6)
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(path, dpi=150)
-    plt.close()
+    ax.grid(True, linestyle="--", alpha=0.6)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
     print(f"Saved fingerprint chart to: {path}")
 
 
 def _plot_confusion_matrix(y_test: pd.Series, y_pred: np.ndarray, path: Path) -> None:
-    ConfusionMatrixDisplay.from_predictions(y_test, y_pred, cmap="Blues")
-    plt.title("Confusion Matrix (Test Set)")
-    plt.tight_layout()
-    plt.savefig(path, dpi=150)
-    plt.close()
+    fig = _new_figure((6.4, 4.8))
+    ax = fig.subplots()
+    ConfusionMatrixDisplay.from_predictions(y_test, y_pred, cmap="Blues", ax=ax)
+    ax.set_title("Confusion Matrix (Test Set)")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
     print(f"Saved confusion matrix chart to: {path}")
 
 
@@ -129,6 +139,7 @@ def main(args: argparse.Namespace) -> None:
     print(classification_report(y_test, y_pred))
 
     out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     model_path = out_dir / "odor_model.onnx"
     # train_test_split stubs return a union; the split frames are DataFrames.
     sidecar_path = save_onnx(

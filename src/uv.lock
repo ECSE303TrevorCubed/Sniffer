@@ -122,10 +122,12 @@ wheels = [
 ]
 
 [[package]]
-name = "bme68x"
-version = "1.0.4"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/cd/78/28ca9702084066203b07105fa0c5568883c7d77a21bb848c0f55c0df6cef/bme68x-1.0.4.tar.gz", hash = "sha256:75fe2ad7294e184559e501ae1a0301d29f51bdbe6e975f95fa4141fe5b74ed35", size = 32097, upload-time = "2021-07-02T09:30:05.788Z" }
+name = "bme68x-rs"
+version = "0.1.0"
+source = { url = "https://github.com/ECSE303TrevorCubed/bme68x-rs/releases/download/v0.1.0/bme68x_rs-0.1.0-cp310-abi3-manylinux_2_28_aarch64.whl" }
+wheels = [
+    { url = "https://github.com/ECSE303TrevorCubed/bme68x-rs/releases/download/v0.1.0/bme68x_rs-0.1.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:d91dc62d24481b05153e9dab301764a4db5038c39f50ae5e5d57bb6cdb7e73b7" },
+]
 
 [[package]]
 name = "cloudpickle"
@@ -805,7 +807,7 @@ source = { editable = "." }
 dependencies = [
     { name = "adafruit-blinka" },
     { name = "adafruit-circuitpython-bme680" },
-    { name = "bme68x" },
+    { name = "bme68x-rs" },
     { name = "matplotlib" },
     { name = "onnxruntime" },
     { name = "pandas" },
@@ -817,7 +819,7 @@ dependencies = [
 dev = [
     { name = "adafruit-blinka" },
     { name = "adafruit-circuitpython-bme680" },
-    { name = "bme68x" },
+    { name = "bme68x-rs" },
     { name = "matplotlib" },
     { name = "onnxruntime" },
     { name = "pandas" },
@@ -829,7 +831,7 @@ dev = [
 requires-dist = [
     { name = "adafruit-blinka", specifier = ">=10.4.0" },
     { name = "adafruit-circuitpython-bme680", specifier = ">=3.7.16" },
-    { name = "bme68x", specifier = ">=1.0.4" },
+    { name = "bme68x-rs", url = "https://github.com/ECSE303TrevorCubed/bme68x-rs/releases/download/v0.1.0/bme68x_rs-0.1.0-cp310-abi3-manylinux_2_28_aarch64.whl" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "onnxruntime", specifier = ">=1.32.0" },
     { name = "pandas", specifier = ">=3.1.1" },
@@ -841,7 +843,7 @@ requires-dist = [
 dev = [
     { name = "adafruit-blinka", specifier = ">=10.4.0" },
     { name = "adafruit-circuitpython-bme680", specifier = ">=3.7.16" },
-    { name = "bme68x", specifier = ">=1.0.4" },
+    { name = "bme68x-rs", url = "https://github.com/ECSE303TrevorCubed/bme68x-rs/releases/download/v0.1.0/bme68x_rs-0.1.0-cp310-abi3-manylinux_2_28_aarch64.whl" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "onnxruntime", specifier = ">=1.32.0" },
     { name = "pandas", specifier = ">=3.1.1" },

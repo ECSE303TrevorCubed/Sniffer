@@ -1,0 +1,6 @@
+{
+  "id": "heater_354",
+  "time_base_ms": 140,
+  "temperatures_c": [320, 100, 100, 100, 200, 200, 200, 320, 320, 320],
+  "gas_wait_multipliers": [5, 2, 10, 30, 5, 5, 5, 5, 5, 5]
+}
